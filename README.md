@@ -42,16 +42,16 @@ $EDITOR config.json
 
 ```json
 {
-  "S1_CONSOLE_URL":       "https://usea1-yourorg.sentinelone.net",
-  "S1_CONSOLE_API_TOKEN": "eyJ...your-management-console-api-token...",
+  "S1_CONSOLE_URL":       "",
+  "S1_CONSOLE_API_TOKEN": "",
 
-  "S1_HEC_INGEST_URL":    "https://ingest.us1.sentinelone.net",
+  "S1_HEC_INGEST_URL":    "",
 
-  "SDL_XDR_URL":          "https://xdr.us1.sentinelone.net",
-  "SDL_LOG_WRITE_KEY":    "0Z1Fy0...",
-  "SDL_LOG_READ_KEY":     "0tzj...",
-  "SDL_CONFIG_WRITE_KEY": "0mXas6...",
-  "SDL_CONFIG_READ_KEY":  "0MQTx...",
+  "SDL_XDR_URL":          "",
+  "SDL_LOG_WRITE_KEY":    "",
+  "SDL_LOG_READ_KEY":     "",
+  "SDL_CONFIG_WRITE_KEY": "",
+  "SDL_CONFIG_READ_KEY":  "",
 
   "S1_SITE_IDS":          ""
 }

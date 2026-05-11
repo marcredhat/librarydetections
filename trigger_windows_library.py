@@ -56,11 +56,15 @@ e["attrs"].update({
 })
 EVENTS.append(e)
 
-# 4) Privileged Account Password Reset Attempt -- 4724 + targetSid admin
+# 4) Privileged Account Password Reset Attempt -- 4724 + targetSid is a
+#    privileged-group RID. The Library rule matches
+#    -512/-518/-519/-526/-527/-544/-548/-549/-550/-551 (Domain Admins,
+#    Enterprise Admins, Administrators, Account Operators, etc.) -- NOT the
+#    local Administrator user (-500).
 e = _base(3, 4724)
 e["attrs"].update({
-    "winEventLog.data.event.eventData.targetSid":      "S-1-5-21-1234567890-987654321-111222333-500",
-    "winEventLog.data.event.eventData.targetUserName": "Administrator",
+    "winEventLog.data.event.eventData.targetSid":      "S-1-5-21-1234567890-987654321-111222333-512",
+    "winEventLog.data.event.eventData.targetUserName": "Domain Admins",
     "winEventLog.data.event.eventData.subjectUserName": "attacker",
 })
 EVENTS.append(e)
@@ -90,7 +94,7 @@ RULES = [
     ("WEL Privileged Account Password Reset Attempt",
      f"dataSource.name='{DS_NAME}' AND winEventLog.id='4724' "
      f"AND serverHost='{SERVER_HOST}' "
-     "AND winEventLog.data.event.eventData.targetSid matches '-500$' "
+     "AND winEventLog.data.event.eventData.targetSid matches ('-512$', '-518$', '-519$', '-526$', '-527$', '-544$', '-548$', '-549$', '-550$', '-551$') "
      "| group n=count() by serverHost | filter n >= 1"),
 ]
 

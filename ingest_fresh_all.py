@@ -46,10 +46,11 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import os
 import sys
 from pathlib import Path
-from typing import List, Tuple
+from typing import Dict, List, Tuple
 
 HERE = Path(__file__).resolve().parent
 
@@ -71,6 +72,91 @@ def _resolve_config(arg: Path | None) -> Path | None:
         return arg.expanduser().resolve()
     env = os.environ.get("LIBRARY_TRIGGERS_CONFIG")
     return Path(env).expanduser().resolve() if env else None
+
+
+# Both schemas we accept in the --config file:
+#
+#  (A) librarydetections schema (used by config.example.json in this repo)
+#         SDL_XDR_URL, SDL_LOG_WRITE_KEY, SDL_LOG_READ_KEY,
+#         SDL_CONFIG_WRITE_KEY, SDL_CONFIG_READ_KEY, S1_CONSOLE_URL,
+#         S1_CONSOLE_API_TOKEN, S1_HEC_INGEST_URL, S1_SITE_IDS
+#
+#  (B) sdl-skill schema (used by ~/windsurf/shared/sentinelone-sdl-api/config.json)
+#         base_url, log_write_key, log_read_key, config_write_key,
+#         config_read_key, console_api_token, s1_scope, verify_tls,
+#         timeout_seconds
+#
+# Both end up mapped to the env vars that ``vendor/sdl_client.py`` reads.
+_LIBDET_TO_ENV = {
+    "SDL_XDR_URL":          "SDL_BASE_URL",
+    "SDL_LOG_WRITE_KEY":    "SDL_LOG_WRITE_KEY",
+    "SDL_LOG_READ_KEY":     "SDL_LOG_READ_KEY",
+    "SDL_CONFIG_WRITE_KEY": "SDL_CONFIG_WRITE_KEY",
+    "SDL_CONFIG_READ_KEY":  "SDL_CONFIG_READ_KEY",
+    "S1_CONSOLE_URL":       "S1_CONSOLE_URL",
+    "S1_CONSOLE_API_TOKEN": "S1_CONSOLE_API_TOKEN",
+    "S1_HEC_INGEST_URL":    "S1_HEC_INGEST_URL",
+    "S1_SITE_IDS":          "S1_SITE_IDS",
+}
+_SDL_SKILL_TO_ENV = {
+    "base_url":          "SDL_BASE_URL",
+    "log_write_key":     "SDL_LOG_WRITE_KEY",
+    "log_read_key":      "SDL_LOG_READ_KEY",
+    "config_write_key":  "SDL_CONFIG_WRITE_KEY",
+    "config_read_key":   "SDL_CONFIG_READ_KEY",
+    "console_api_token": "S1_CONSOLE_API_TOKEN",
+}
+
+
+def _is_placeholder(v) -> bool:
+    if not isinstance(v, str) or not v.strip():
+        return True
+    return any(bad in v for bad in ("...", "your-", "REPLACE", "<your"))
+
+
+def _load_and_export_env(cfg_path: Path) -> Dict[str, str]:
+    """Read the JSON config and export every recognised key as the right
+    env var. Returns the set of (env_key -> source_key) we exported."""
+    try:
+        cfg = json.loads(cfg_path.read_text())
+    except Exception as e:
+        raise SystemExit(f"ERROR: cannot parse {cfg_path}: {e}")
+    if not isinstance(cfg, dict):
+        raise SystemExit(f"ERROR: {cfg_path} must contain a JSON object")
+
+    detected = "unknown"
+    has_libdet = any(k in cfg for k in _LIBDET_TO_ENV)
+    has_sdl    = any(k in cfg for k in _SDL_SKILL_TO_ENV)
+    if has_libdet and has_sdl:
+        detected = "mixed (librarydetections + sdl-skill)"
+    elif has_libdet:
+        detected = "librarydetections"
+    elif has_sdl:
+        detected = "sdl-skill"
+
+    exported: Dict[str, str] = {}
+    # Apply librarydetections schema first (preferred)…
+    for k, env_k in _LIBDET_TO_ENV.items():
+        v = cfg.get(k)
+        if v and not _is_placeholder(v):
+            os.environ[env_k] = str(v)
+            exported[env_k] = k
+    # …then the sdl-skill schema, only filling in env vars not already set.
+    for k, env_k in _SDL_SKILL_TO_ENV.items():
+        v = cfg.get(k)
+        if v and not _is_placeholder(v) and env_k not in exported:
+            os.environ[env_k] = str(v)
+            exported[env_k] = k
+
+    print(f"Schema:       {detected}")
+    if exported:
+        print(f"Exported env vars from config:")
+        for env_k, src_k in exported.items():
+            print(f"  {env_k:<22s}  <-  {src_k}")
+    else:
+        print("WARNING: no recognised keys in the config file.",
+              file=sys.stderr)
+    return exported
 
 
 def _load_module(path: Path):
@@ -104,15 +190,31 @@ def main() -> int:
         help="Skip the post-ingest PowerQuery verification step.")
     args = ap.parse_args()
 
-    # IMPORTANT: must set LIBRARY_TRIGGERS_CONFIG **before** any module
-    # that imports config_loader (which auto-loads at import time).
+    # IMPORTANT: env vars must be exported **before** any module imports
+    # config_loader / sdl_client (which read them at import time).
     cfg = _resolve_config(args.config)
     if cfg is not None:
         if not cfg.is_file():
             print(f"ERROR: config file not found: {cfg}", file=sys.stderr)
             return 2
-        os.environ["LIBRARY_TRIGGERS_CONFIG"] = str(cfg)
         print(f"Config:       {cfg}")
+        # Point config_loader at the same file (harmless if it uses the
+        # librarydetections schema; ignored otherwise).
+        os.environ["LIBRARY_TRIGGERS_CONFIG"] = str(cfg)
+        # Translate either schema (libdet or sdl-skill) directly to env
+        # vars that vendor/sdl_client.py consumes — this is what makes
+        # the SDL skill's own config.json work here too.
+        exported = _load_and_export_env(cfg)
+        # Hard-require the bare minimum for ingestion:
+        missing = [k for k in ("SDL_BASE_URL", "SDL_LOG_WRITE_KEY")
+                   if k not in exported and not os.environ.get(k)]
+        if missing:
+            print(f"\nERROR: required value(s) missing from {cfg}: {missing}\n"
+                  f"  For librarydetections schema set: SDL_XDR_URL, "
+                  f"SDL_LOG_WRITE_KEY\n"
+                  f"  For sdl-skill schema set:        base_url, "
+                  f"log_write_key", file=sys.stderr)
+            return 2
     else:
         default = HERE / "config.json"
         print(f"Config:       {default} (bundled default; not overridden)")
